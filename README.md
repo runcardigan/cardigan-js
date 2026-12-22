@@ -68,7 +68,7 @@ Some **optional** configuration options are also available:
 
 * `pin_behaviour`: Whether a PIN is required, optional, or not used for balance checking and redemption purposes. Valid values are `required` (default), `optional`, or `not_used`;
 * `recaptcha_site_key`: The site key of your store's score-based (v3) Google reCAPTCHA key, once your keys are registered with Cardigan. When present, each balance check carries a reCAPTCHA token (see [reCAPTCHA](#recaptcha));
-* `endpoint_v2`: The endpoint for version 2 of the Cardigan API, which will almost always be `https://app.runcardigan.com/api/v2`. A balance check that carries a reCAPTCHA token is sent here.
+* `endpoint_v2`: The endpoint for version 2 of the Cardigan API, which will almost always be `https://app.runcardigan.com/api/v2`.
 
 The `cardigan-context` element is **optional** and can be used to provide context to Cardigan in situations where multiple currencies or locales may need to be supported:
 
@@ -212,16 +212,12 @@ cardigan.api.getCardBalance({
 ```
 
 #### reCAPTCHA
-A store can protect its balance checks with Google reCAPTCHA. The store's reCAPTCHA keys and storefront domains are registered with Cardigan, and a balance check from the storefront then proves itself with a reCAPTCHA token.
-
-When the configuration carries `recaptcha_site_key`, `getCardBalance` gets a token for the action `balance_check` and sends it in the `X-Verification-Token` header. When the configuration carries `endpoint_v2` as well, the request goes to version 2 of the Cardigan API. The drag and drop widgets receive both options from Cardigan, so they need no change.
-
-Google's script is loaded from `https://www.google.com/recaptcha/api.js` on the first balance check, so a page where nobody checks a balance never loads it. Once loaded, it shows Google's reCAPTCHA badge. Google [requires its attribution text](https://developers.google.com/recaptcha/docs/faq#id-like-to-hide-the-recaptcha-badge.-what-is-allowed) to be shown wherever the badge is hidden.
+A store must protect its balance checks with Google reCAPTCHA. The store's reCAPTCHA keys and storefront domains must be configured from the Cardigan admin UI; when a site key is present in the configuration passed to the API client, the `getCardBalance` method attempts to load the reCAPTCHA library from Google, obtain a valid reCAPTCHA token, and send it in the `X-Verification-Token` header.
 
 A failure from either version of the API reaches `onError` in the same shape, as a list of `errors`. Two codes are specific to reCAPTCHA:
 
 * `recaptcha_failed`: Google rejected the token or scored it too low, or the page is on a domain that isn't registered with Cardigan for your store;
-* `recaptcha_unavailable`: no verdict could be had from Google, so the balance was not checked. Cardigan.js answers with it when Google's script could not be loaded, gave no token within ten seconds, or refused the site key. It then makes no request to Cardigan, and the error's `message` holds the reason. The API answers with it when Google could not be reached to verify the token, or answered without assessing it, as Google does for a key whose project is past its free monthly allowance.
+* `recaptcha_unavailable`: no verdict could be had from Google, so the balance was not checked.
 
 ```js
 cardigan.api.getCardBalance({
@@ -242,7 +238,7 @@ cardigan.api.getCardBalance({
 });
 ```
 
-If your storefront already loads reCAPTCHA and mints its own tokens under the same site key, pass each token as a header. Cardigan.js then sends yours and loads nothing from Google. Google verifies a token once, so mint a new one for each call.
+If your storefront already loads reCAPTCHA and mints its own tokens under the same site key, just pass the token directly as a header:
 
 ```js
 cardigan.api.getCardBalance({
