@@ -16,7 +16,8 @@
     "build": "vite build",
     "dev": "vite",
     "prepublishOnly": "vite build",
-    "serve": "vite preview"
+    "serve": "vite preview",
+    "test": "vitest run"
   },
   "files": [
     "dist",
@@ -33,8 +34,10 @@
   "dependencies": {},
   "devDependencies": {
     "express": "^4.18.2",
+    "jsdom": "^22.1.0",
     "njwt": "^2.0.0",
     "vite": "^4.4.4",
-    "vite-plugin-mix": "^0.4.0"
+    "vite-plugin-mix": "^0.4.0",
+    "vitest": "^0.34.6"
   }
 }

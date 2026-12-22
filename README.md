@@ -66,7 +66,9 @@ The **required** configuration options to be provided in the `cardigan-config` e
 
 Some **optional** configuration options are also available:
 
-* `pin_behaviour`: Whether a PIN is required, optional, or not used for balance checking and redemption purposes. Valid values are `required` (default), `optional`, or `not_used`.
+* `pin_behaviour`: Whether a PIN is required, optional, or not used for balance checking and redemption purposes. Valid values are `required` (default), `optional`, or `not_used`;
+* `recaptcha_site_key`: The site key of your store's score-based (v3) Google reCAPTCHA key, once your keys are registered with Cardigan. When present, each balance check carries a reCAPTCHA token (see [reCAPTCHA](#recaptcha));
+* `endpoint_v2`: The endpoint for version 2 of the Cardigan API, which will almost always be `https://app.runcardigan.com/api/v2`. A balance check that carries a reCAPTCHA token is sent here.
 
 The `cardigan-context` element is **optional** and can be used to provide context to Cardigan in situations where multiple currencies or locales may need to be supported:
 
@@ -205,6 +207,51 @@ cardigan.api.getCardBalance({
     //     }
     //   ]
     // }
+  }
+});
+```
+
+#### reCAPTCHA
+A store can protect its balance checks with Google reCAPTCHA. The store's reCAPTCHA keys and storefront domains are registered with Cardigan, and a balance check from the storefront then proves itself with a reCAPTCHA token.
+
+When the configuration carries `recaptcha_site_key`, `getCardBalance` gets a token for the action `balance_check` and sends it in the `X-Verification-Token` header. When the configuration carries `endpoint_v2` as well, the request goes to version 2 of the Cardigan API. The drag and drop widgets receive both options from Cardigan, so they need no change.
+
+Google's script is loaded from `https://www.google.com/recaptcha/api.js` on the first balance check, so a page where nobody checks a balance never loads it. Once loaded, it shows Google's reCAPTCHA badge. Google [requires its attribution text](https://developers.google.com/recaptcha/docs/faq#id-like-to-hide-the-recaptcha-badge.-what-is-allowed) to be shown wherever the badge is hidden.
+
+A failure from either version of the API reaches `onError` in the same shape, as a list of `errors`. Two codes are specific to reCAPTCHA:
+
+* `recaptcha_failed`: Google rejected the token or scored it too low, or the page is on a domain that isn't registered with Cardigan for your store;
+* `recaptcha_unavailable`: no verdict could be had from Google, so the balance was not checked. Cardigan.js answers with it when Google's script could not be loaded, gave no token within ten seconds, or refused the site key. It then makes no request to Cardigan, and the error's `message` holds the reason. The API answers with it when Google could not be reached to verify the token, or answered without assessing it, as Google does for a key whose project is past its free monthly allowance.
+
+```js
+cardigan.api.getCardBalance({
+  number: '84142498040559305028',
+  pin: '8521',
+  onError: (result) => {
+    // when no reCAPTCHA token could be had from Google, `result` is populated as:
+    // {
+    //   "errors": [
+    //     {
+    //       "code": "recaptcha_unavailable",
+    //       "description": "Could not reach reCAPTCHA to verify the request.",
+    //       "message": "The reCAPTCHA script could not be loaded."
+    //     }
+    //   ]
+    // }
+  }
+});
+```
+
+If your storefront already loads reCAPTCHA and mints its own tokens under the same site key, pass each token as a header. Cardigan.js then sends yours and loads nothing from Google. Google verifies a token once, so mint a new one for each call.
+
+```js
+cardigan.api.getCardBalance({
+  number: '84142498040559305028',
+  pin: '8521',
+  options: {
+    headers: {
+      'X-Verification-Token': token
+    }
   }
 });
 ```
@@ -392,11 +439,13 @@ For the purposes of development and testing with this example repository, we nee
 The `.env` file lists the variables required to be set -- when starting development, you should copy this file to a new `.env.local` file in the root directory and fill it out with values specific to your environment.
 
 * `VITE_CARDIGAN_ENDPOINT`: The Cardigan API endpoint to make requests to; this will almost always be `https://app.runcardigan.com/api/v1` unless you've been provided a specific staging environment URL by the Cardigan support team.
+* `VITE_CARDIGAN_ENDPOINT_V2`: The endpoint for version 2 of the Cardigan API, used for balance checks that carry a reCAPTCHA token. Leave it empty to keep every request on `VITE_CARDIGAN_ENDPOINT`.
 * `VITE_CURRENCY`: By default, Cardigan will use the default currency of the store when looking to match a profile for use with a particular request. The currency can be overridden via the `currency` context option, which is set in the local development environment with this variable.
 * `VITE_CUSTOMER_API_SECRET`: The Cardigan Storefront API secret defined for your Shopify store. This should be provided to you by the Cardigan support team, and is used to generate valid JWT tokens in your local development environment for use against the live Cardigan API. For example, `Qqs99Rc29K23fe7kQvfR1LRG`.
 * `VITE_CUSTOMER_ID`: The numerical ID for the Shopify customer you would like to use for development purposes. For example, `7225251091539`.
 * `VITE_LOCALE`: By default, Cardigan will use the default locale of the store to generate formatted responses and messages. The locale can be overridden via the `locale` context option, which is set in the local development environment with this variable.
 * `VITE_LOCATION_ID`: In some contexts, the currency used for profile matching needs to be inferred from the Shopify location ID (for example, requests from a POS terminal). The location ID can be set via the `locationId` context option, which is set in the local development environment with this variable.
+* `VITE_RECAPTCHA_SITE_KEY`: The site key of a score-based (v3) reCAPTCHA key whose domain list includes `localhost`. Leave it empty to check balances with no reCAPTCHA token.
 * `VITE_SHOPIFY_SUBDOMAIN`: The domain prefix  for the Shopify store you would like to use for development purposes. For example, this value would be `store` for a Shopify store with the domain `store.myshopify.com`.
 
 ### Starting the development server
@@ -407,6 +456,13 @@ yarn dev
 ```
 
 The default `index.html` template includes a balance checker widget, a product form and a cart redemption form; you can also open the development console and make Cardigan API calls directly with commands like `cardigan.api.getCardBalance(...)`.
+
+### Running the tests
+The API client is covered by a [Vitest](https://vitest.dev) suite, which makes no network requests:
+
+```
+yarn test
+```
 
 ## Licence
 The Cardigan Javascript library is an open-sourced software licensed under the [MIT license](LICENSE.md).
