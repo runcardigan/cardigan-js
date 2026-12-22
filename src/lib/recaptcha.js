@@ -14,17 +14,34 @@ const loadScript = (siteKey) => {
     loads[siteKey] = new Promise((resolve, reject) => {
       const script = document.createElement('script');
 
-      script.src = `${SCRIPT_URL}?render=${encodeURIComponent(siteKey)}`;
-      script.async = true;
+      let settled = false;
 
-      script.addEventListener('load', () => resolve());
-      script.addEventListener('error', () => {
-        // forget the failed load, so that the next call tries again
+      // forget a load that failed or stalled, so that the next call tries again. A stalled
+      // script can still report later, by which time the next call's load is in its place.
+      const fail = () => {
+        if(settled) {
+          return;
+        }
+
+        settled = true;
+        clearTimeout(timer);
         delete loads[siteKey];
         script.remove();
 
         reject(new Error('The reCAPTCHA script could not be loaded.'));
+      };
+
+      const timer = setTimeout(fail, TIMEOUT);
+
+      script.src = `${SCRIPT_URL}?render=${encodeURIComponent(siteKey)}`;
+      script.async = true;
+
+      script.addEventListener('load', () => {
+        settled = true;
+        clearTimeout(timer);
+        resolve();
       });
+      script.addEventListener('error', fail);
 
       document.head.appendChild(script);
     });

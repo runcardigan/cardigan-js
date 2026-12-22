@@ -70,6 +70,45 @@ describe('getRecaptchaToken', () => {
     await expect(next).resolves.toEqual('recaptcha-token');
   });
 
+  it('rejects when the script stalls, and loads it again for the next call', async () => {
+    vi.useFakeTimers();
+
+    const token = getRecaptchaToken(SITE_KEY, 'balance_check');
+    const rejection = expect(token).rejects.toThrow('did not respond in time');
+
+    await vi.advanceTimersByTimeAsync(10000);
+    await rejection;
+
+    expect(scripts()).toHaveLength(0);
+
+    const next = getRecaptchaToken(SITE_KEY, 'balance_check');
+
+    expect(scripts()).toHaveLength(1);
+    settle(scripts()[0], 'load');
+
+    await expect(next).resolves.toEqual('recaptcha-token');
+  });
+
+  it('keeps the next load when a stalled script reports an error late', async () => {
+    vi.useFakeTimers();
+
+    const token = getRecaptchaToken(SITE_KEY, 'balance_check').catch(() => {});
+    const stalled = scripts()[0];
+
+    await vi.advanceTimersByTimeAsync(10000);
+    await token;
+
+    const next = getRecaptchaToken(SITE_KEY, 'balance_check');
+
+    settle(stalled, 'error');
+    getRecaptchaToken(SITE_KEY, 'balance_check').catch(() => {});
+
+    expect(scripts()).toHaveLength(1);
+    settle(scripts()[0], 'load');
+
+    await expect(next).resolves.toEqual('recaptcha-token');
+  });
+
   it('rejects when google refuses the site key', async () => {
     window.grecaptcha.execute = vi.fn(() => { throw new Error('Invalid site key or not loaded in api.js'); });
 
