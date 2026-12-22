@@ -1,8 +1,26 @@
+import { getRecaptchaToken, RECAPTCHA_ACTION_BALANCE_CHECK } from "./recaptcha";
+
 // Constants for possible HTTP methods.
 const GET = 'get';
 const POST = 'post';
 
-// API methods with their corresponding HTTP method and path.
+// The header a reCAPTCHA token is sent in.
+const RECAPTCHA_HEADER = 'X-Verification-Token';
+
+// The error passed to onError when no reCAPTCHA token could be had from Google. Its message is the
+// reason, which for a site key Google does not know is Google's own wording.
+const getRecaptchaUnavailable = error => ({
+  errors: [
+    {
+      code: 'recaptcha_unavailable',
+      description: 'Could not reach reCAPTCHA to verify the request.',
+      message: error && error.message
+    }
+  ]
+});
+
+// API methods with their corresponding HTTP method and path. A method with a reCAPTCHA action is
+// one the API accepts a reCAPTCHA token for.
 const API_METHODS = {
   apply_card: {
     http_method: POST,
@@ -10,7 +28,8 @@ const API_METHODS = {
   },
   get_card_balance: {
     http_method: POST,
-    path: 'cards/balance.json'
+    path: 'cards/balance.json',
+    recaptcha_action: RECAPTCHA_ACTION_BALANCE_CHECK
   },
   get_shop_config: {
     http_method: GET,
@@ -49,6 +68,29 @@ const getHttpMethod = (method) => {
 
 // Return whether the given method requires a token.
 const getRequiresToken = method => (API_METHODS[method].requires_token === true);
+
+// Return whether the given headers already carry a reCAPTCHA token.
+const hasRecaptchaHeader = headers => Object.keys(headers).some(name => name.toLowerCase() === RECAPTCHA_HEADER.toLowerCase());
+
+// Version 2 of the API answers a failure with a single error object, where version 1 answers with
+// a list of errors. Return the list for either, which is what callers read.
+const getErrors = (json) => {
+  if(!json || !json.error || json.errors) {
+    return json;
+  }
+
+  const { code, message, detail } = json.error;
+
+  return {
+    errors: [
+      {
+        code,
+        description: message,
+        message: detail
+      }
+    ]
+  };
+};
 
 // Get the request body for a request
 const getBody = (httpMethod, params) => {
@@ -95,16 +137,22 @@ const buildQueryString = (params) => {
 
 export class ApiClient {
 
-  constructor({ subdomain, endpoint }, { currency, locale, locationId }) {
+  constructor({ subdomain, endpoint, endpoint_v2, recaptcha_site_key }, { currency, locale, locationId }) {
     this.subdomain = subdomain;
     this.endpoint = endpoint;
+    this.endpointV2 = endpoint_v2;
+    this.recaptchaSiteKey = recaptcha_site_key;
     this.currency = currency;
     this.locale = locale;
     this.locationId = locationId;
   }
 
   async execute({ method, params, onSuccess, onError, onComplete, options = {} }) {
-    const url = getUrl(this.endpoint, this.subdomain, method, params);
+    // a call verified with reCAPTCHA goes to version 2 of the API, when the config has its endpoint
+    const recaptchaAction = this.getRecaptchaAction(method, options);
+    const endpoint = (recaptchaAction && this.endpointV2) || this.endpoint;
+
+    const url = getUrl(endpoint, this.subdomain, method, params);
     const httpMethod = getHttpMethod(method);
     const body = getBody(httpMethod, params);
     const queryParams = getQueryParams(httpMethod, params, this.currency, this.locale, this.locationId);
@@ -135,6 +183,17 @@ export class ApiClient {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
+    // mint a reCAPTCHA token, unless the caller minted its own and passed it as a header
+    if(recaptchaAction && !hasRecaptchaHeader(headers)) {
+      try {
+        headers[RECAPTCHA_HEADER] = await getRecaptchaToken(this.recaptchaSiteKey, recaptchaAction);
+      } catch (error) {
+        onError && onError(getRecaptchaUnavailable(error));
+        onComplete && onComplete();
+        return;
+      }
+    }
+
     const response = await fetch(url + buildQueryString(queryParams), {
       body,
       headers,
@@ -146,13 +205,25 @@ export class ApiClient {
 
     // if the status wasn't successful
     if(response.status !== 200) {
-      onError && onError(json);
+      onError && onError(getErrors(json));
       onComplete && onComplete();
       return;
     }
 
     onSuccess && onSuccess(json);
     onComplete && onComplete();
+  }
+
+  // Return the reCAPTCHA action the given call is verified with, if any. A shop with a reCAPTCHA
+  // site key expects a reCAPTCHA token with each call the API accepts one for. A call that carries
+  // a token of its own (the shop's API token, or a session token) has proved more than reCAPTCHA
+  // can, and needs none.
+  getRecaptchaAction(method, { token }) {
+    if(!this.recaptchaSiteKey || token) {
+      return null;
+    }
+
+    return API_METHODS[method].recaptcha_action || null;
   }
 
   async getToken() {
